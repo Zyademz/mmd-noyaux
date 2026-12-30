@@ -1,0 +1,235 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern,microtype}
+\usepackage[french]{babel}
+\usepackage[margin=2.4cm]{geometry}
+\usepackage{amsmath,amssymb,amsthm,booktabs,graphicx,xcolor}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,citecolor=blue!50!black,urlcolor=blue!50!black]{hyperref}
+\newtheorem{theoreme}{Théorème}
+\newtheorem{proposition}{Proposition}
+\newtheorem{lemme}{Lemme}
+\newtheorem{corollaire}{Corollaire}
+\newcommand{\R}{\mathbb{R}}\newcommand{\E}{\mathbb{E}}\renewcommand{\P}{\mathbb{P}}\newcommand{\Hk}{\mathcal{H}}
+\newcommand{\ps}[2]{\langle #1,#2\rangle}
+\newcommand{\norm}[1]{\lVert #1\rVert}
+\DeclareMathOperator{\Tr}{Tr}\DeclareMathOperator{\MMD}{MMD}\DeclareMathOperator*{\argmin}{arg\,min}
+\title{Comparer deux lois avec un noyau :\\ test, estimation robuste et passage à l'échelle}
+\author{Zyade Mziouid\\ \small Télécom SudParis (2A) et M1 MFA, Université Paris Cité}
+\date{Décembre 2026}
+\begin{document}
+\maketitle
+\begin{abstract}\noindent
+Un noyau permet de plonger les lois de probabilité dans un espace de Hilbert, et donc de mesurer une distance entre elles : la \emph{Maximum Mean Discrepancy} (MMD) \cite{gretton}. Ce rapport démontre ses propriétés de base, puis en tire trois outils. Le premier est un test à deux échantillons de niveau exact, avec une garantie de puissance à distance finie. Le deuxième est un estimateur qui résiste à une proportion fixée de données aberrantes, où qu'elles soient. Le troisième est une version du test en temps linéaire en $n$, par random features. Les simulations montrent où ces outils gagnent, et aussi où des méthodes classiques font mieux.
+\end{abstract}
+
+\section{Plonger les lois dans un espace de Hilbert}
+On travaille sur $\R^d$ avec le noyau gaussien $k(x,y)=\exp(-\norm{x-y}^2/2\sigma^2)$, de RKHS $\Hk$. On utilise surtout que $0<k\le1$, que $k(x,x)=1$, donc $\norm{k(x,\cdot)}_\Hk=1$, et la propriété reproduisante $f(x)=\ps f{k(x,\cdot)}$.
+
+\begin{proposition}[Plongement]\label{prop:plongement}
+Pour toute loi $P$, il existe un unique $\mu_P\in\Hk$ tel que $\int f\,dP=\ps f{\mu_P}$ pour tout $f\in\Hk$. On pose $\MMD(P,Q)=\norm{\mu_P-\mu_Q}_\Hk$. Alors
+\begin{equation}\label{eq:mmd}
+\begin{aligned}
+\MMD(P,Q)&=\sup_{\norm f_\Hk\le1}\Big(\int f\,dP-\int f\,dQ\Big),\\
+\MMD^2(P,Q)&=\E k(X,X')+\E k(Y,Y')-2\,\E k(X,Y),
+\end{aligned}
+\end{equation}
+où $X,X'\sim P$ et $Y,Y'\sim Q$ sont indépendantes.
+\end{proposition}
+\begin{proof}
+On a $|\int f\,dP|\le\int|\ps f{k(x,\cdot)}|\,dP(x)\le\norm f$ : la forme linéaire $f\mapsto\int f\,dP$ est continue, et le théorème de Riesz donne $\mu_P$. Le supremum de $\ps f{\mu_P-\mu_Q}$ sur la boule unité vaut $\norm{\mu_P-\mu_Q}$ (Cauchy-Schwarz). Enfin $\mu_P(y)=\ps{\mu_P}{k(y,\cdot)}=\int k(x,y)\,dP(x)$, donc $\ps{\mu_P}{\mu_Q}=\iint k\,dP\,dQ$, et on développe le carré.
+\end{proof}
+
+Le supremum est atteint par la \emph{fonction témoin} $(\mu_P-\mu_Q)/\norm{\mu_P-\mu_Q}$, qui montre où les deux lois diffèrent (figure \ref{fig:temoin}). La proposition suivante explique ce que mesure la MMD.
+
+\begin{figure}[!htb]\centering
+\includegraphics[width=.7\linewidth]{figures/fig1_temoin.png}
+\caption{Une loi normale et une loi de Laplace de mêmes moyenne et variance, et leur fonction témoin ($\sigma=0{,}5$). Elle est négative là où $Q$ domine.}\label{fig:temoin}
+\end{figure}
+
+\begin{proposition}[Lecture en Fourier]\label{prop:fourier}
+Soient $\varphi_P,\varphi_Q$ les fonctions caractéristiques et $\omega\sim\mathcal N(0,\sigma^{-2}I)$. Alors
+\[\MMD^2(P,Q)=\E_\omega\big|\varphi_P(\omega)-\varphi_Q(\omega)\big|^2 .\]
+En particulier, $\MMD(P,Q)=0$ si et seulement si $P=Q$ : la MMD est une distance.
+\end{proposition}
+\begin{proof}
+On écrit $k(x,y)=\E_\omega[e^{i\omega^\top(x-y)}]$. Avec la mesure signée $\nu=P-Q$, l'équation \eqref{eq:mmd} donne $\MMD^2=\iint k\,d\nu\,d\nu$, et par Fubini $\MMD^2=\E_\omega|\int e^{i\omega^\top x}d\nu(x)|^2$. Si cette quantité est nulle, $\varphi_P=\varphi_Q$ presque partout, car la loi de $\omega$ a une densité strictement positive. Ces fonctions sont continues, donc égales partout, et $P=Q$.
+\end{proof}
+
+La largeur $\sigma$ choisit donc les fréquences regardées : de l'ordre de $1/\sigma$ au plus. Ce point sera décisif dans la section \ref{sec:largeur}.
+
+\begin{proposition}[Concentration sans dimension]\label{prop:conc}
+Soit $P_n$ la loi empirique d'un échantillon i.i.d.\ de $P$. Alors $\E\norm{\mu_{P_n}-\mu_P}^2=\frac{1-\E k(X,X')}n\le\frac1n$ et, avec probabilité au moins $1-\delta$,
+\[\norm{\mu_{P_n}-\mu_P}\le\frac{1+\sqrt{2\log(1/\delta)}}{\sqrt n}.\]
+\end{proposition}
+\begin{proof}
+On a $\mu_{P_n}-\mu_P=\frac1n\sum_i(k(X_i,\cdot)-\mu_P)$, moyenne de $n$ variables i.i.d.\ centrées dans $\Hk$. Donc $\E\norm{\mu_{P_n}-\mu_P}^2=\frac1n\E\norm{k(X,\cdot)-\mu_P}^2=\frac1n(1-\norm{\mu_P}^2)$, et $\norm{\mu_P}^2=\E k(X,X')$. Changer un seul $X_i$ modifie $\norm{\mu_{P_n}-\mu_P}$ d'au plus $2/n$. L'inégalité de McDiarmid donne $\P(\norm{\mu_{P_n}-\mu_P}\ge\frac1{\sqrt n}+t)\le e^{-nt^2/2}$, puis on prend $t=\sqrt{2\log(1/\delta)/n}$.
+\end{proof}
+
+Cette vitesse ne dépend pas de $d$. Ce n'est pas magique : en grande dimension, la MMD entre deux lois différentes peut elle-même être très petite.
+
+\section{Tester si deux échantillons ont la même loi}
+On observe $X_1,\dots,X_n\sim P$ et $Y_1,\dots,Y_m\sim Q$, tous indépendants, et on teste $H_0:P=Q$ contre $H_1:P\ne Q$. Soit $Z=(X_1,\dots,X_n,Y_1,\dots,Y_m)$, $N=n+m$, $K$ la matrice de Gram de $Z$ et $w=(\frac1n,\dots,\frac1n,-\frac1m,\dots,-\frac1m)$. La statistique est
+\[T^2=\MMD^2(P_n,Q_m)=w^\top Kw .\]
+Permuter les données revient à permuter $w$ : pour $\pi\in\mathfrak S_N$, on note $T_\pi^2=w_\pi^\top Kw_\pi$. La matrice $K$ n'est donc calculée qu'une fois.
+
+\subsection{Un niveau exact, quelle que soit la loi}
+\begin{proposition}\label{prop:niveau}
+Soit $S$ une statistique quelconque de l'échantillon étiqueté. On tire des permutations $\pi_1,\dots,\pi_B$ uniformes, indépendantes entre elles et de $Z$, on note $S_0=S(Z)$, $S_b=S(Z_{\pi_b})$, et
+\[\hat p=\frac{1+\#\{1\le b\le B:\ S_b\ge S_0\}}{B+1}.\]
+Sous $H_0$, $\P(\hat p\le\alpha)\le\alpha$ pour tout $\alpha\in\,]0,1[$, sans aucune hypothèse sur $P$, $n$ ou $m$.
+\end{proposition}
+\begin{proof}
+Sous $H_0$, $Z$ a la même loi que $Z_\pi$ pour $\pi$ uniforme indépendante du reste. Donc $(S_0,\dots,S_B)$ a la même loi que $(S(Z_{\pi}),S(Z_{\pi\pi_1}),\dots,S(Z_{\pi\pi_B}))$. Or $\pi,\pi\pi_1,\dots,\pi\pi_B$ sont i.i.d.\ uniformes : conditionnellement à $Z$, ces $B+1$ statistiques sont i.i.d., donc $(S_0,\dots,S_B)$ est échangeable. Pour un indice $j$, soit $R_j=\#\{0\le b\le B:S_b\ge S_j\}$, de sorte que $\hat p=R_0/(B+1)$. Il y a au plus $\lfloor\alpha(B+1)\rfloor$ indices $j$ tels que $R_j\le\alpha(B+1)$ : parmi eux, celui dont $S_j$ est le plus petit vérifie $R_j\ge$ leur nombre. Par échangeabilité, $\P(R_0\le\alpha(B+1))\le\frac{\lfloor\alpha(B+1)\rfloor}{B+1}\le\alpha$.
+\end{proof}
+
+La figure \ref{fig:nulle} illustre pourquoi cela fonctionne : les permutations d'\emph{un seul} jeu de données reproduisent la loi de la statistique sous $H_0$. Leur quantile à 95\,\% vaut 2,73, contre 2,67 pour la vraie loi.
+
+\begin{figure}[!htb]\centering
+\includegraphics[width=.54\linewidth]{figures/fig2_loi_nulle.png}
+\caption{Loi de $n\MMD^2$ pour $n=m=100$, $d=2$, $\sigma=1$.}\label{fig:nulle}
+\end{figure}
+
+\subsection{Une garantie de puissance}
+\begin{lemme}\label{lem:perm}
+Pour $\pi$ uniforme sur $\mathfrak S_N$ et $Z$ fixé, $\E_\pi[T_\pi^2]=\big(\frac1n+\frac1m\big)\frac{\Tr(HKH)}{N-1}\le2\big(\frac1n+\frac1m\big)$, où $H=I-\frac1N\mathbf 1\mathbf 1^\top$.
+\end{lemme}
+\begin{proof}
+La matrice $\E_\pi[w_\pi w_\pi^\top]$ est invariante par permutation des coordonnées, donc de la forme $aI+b\,\mathbf 1\mathbf 1^\top$. Comme $\mathbf 1^\top w=0$, elle annule $\mathbf 1$ : elle vaut $aH$. Sa trace est $\norm w^2=\frac1n+\frac1m$, d'où $a=(\frac1n+\frac1m)/(N-1)$. Alors $\E_\pi[T_\pi^2]=\Tr(K\,aH)=a\Tr(HKH)$. Enfin $\Tr(HKH)\le\Tr K=N$ et $\frac N{N-1}\le2$.
+\end{proof}
+
+\begin{theoreme}\label{th:puissance}
+On considère le test utilisant toutes les permutations, qui rejette si $p=\P_\pi(T_\pi\ge T\,|\,Z)\le\alpha$. Soient $\beta\in\,]0,1[$ et $r=\frac1{\sqrt n}+\frac1{\sqrt m}$. Si
+\[\MMD(P,Q)\ \ge\ r\Big(\sqrt{2/\alpha}+1+\sqrt{2\log(2/\beta)}\Big),\]
+alors le test rejette avec probabilité au moins $1-\beta$.
+\end{theoreme}
+\begin{proof}
+Par l'inégalité de Markov et le lemme \ref{lem:perm}, $p\le\E_\pi[T_\pi^2]/T^2\le2r^2/T^2$. Donc $p\le\alpha$ dès que $T\ge r\sqrt{2/\alpha}$. Par ailleurs, l'inégalité triangulaire donne $T\ge\MMD(P,Q)-\norm{\mu_{P_n}-\mu_P}-\norm{\mu_{Q_m}-\mu_Q}$. La proposition \ref{prop:conc}, appliquée avec $\delta=\beta/2$ à chaque échantillon, borne la somme des deux derniers termes par $r(1+\sqrt{2\log(2/\beta)})$ avec probabilité au moins $1-\beta$.
+\end{proof}
+
+Le test détecte donc toute différence fixée quand $n,m\to\infty$, et sépare les lois à distance $n^{-1/2}$ en MMD. La dépendance en $\sqrt{1/\alpha}$ vient de l'inégalité de Markov et n'est pas optimale : Kim, Balakrishnan et Wasserman \cite{kim} obtiennent des bornes exponentielles pour les statistiques permutées.
+
+\subsection{Choisir la largeur du noyau}\label{sec:largeur}
+L'usage est de prendre pour $\sigma$ la médiane des distances entre points. La proposition \ref{prop:fourier} montre le danger : si $P$ et $Q$ diffèrent à une fréquence bien plus grande que $1/\sigma$, la différence est écrasée par le poids gaussien. Prendre $\sigma$ très petit n'est pas une solution, car on ajoute alors le bruit de toutes les hautes fréquences.
+
+\paragraph{Test combiné.} On calcule la statistique pour les largeurs $\sigma_c=c\cdot\text{médiane}$, avec $c\in\{2^{-5},\dots,2^2\}$, on normalise chacune, et on garde le maximum :
+\[S=\max_c\ \frac{w^\top K_cw-\E_\pi[w_\pi^\top K_cw_\pi]}{a\,\norm{HK_cH}_F},\qquad a=\frac{1/n+1/m}{N-1}.\]
+L'espérance est donnée exactement par le lemme \ref{lem:perm}. La médiane et la normalisation ne dépendent pas des étiquettes, et $S$ est une statistique comme une autre : \emph{la proposition \ref{prop:niveau} s'applique sans rien changer}, et le niveau est exact sans correction pour tests multiples. L'idée d'agréger des largeurs vient de Schrab et al.\ \cite{schrab}, qui l'étudient avec une autre règle de combinaison et démontrent son optimalité adaptative, à un terme logarithmique itéré près. La version simple utilisée ici n'a pas cette garantie.
+
+\section{Estimer malgré des données aberrantes}
+On cherche maintenant à ajuster un modèle $(P_\theta)$ à des données dont une partie est corrompue. L'estimateur du minimum de MMD, étudié par Chérief-Abdellatif et Alquier \cite{cherief}, est
+\[\hat\theta\in\argmin_\theta\MMD(P_\theta,P_n),\]
+en supposant que ce minimum existe.
+
+\begin{theoreme}\label{th:robuste}
+Soit $P_0$ la loi des données, quelconque. Avec probabilité au moins $1-\delta$,
+\[\MMD(P_{\hat\theta},P_0)\le\inf_\theta\MMD(P_\theta,P_0)+\frac{2(1+\sqrt{2\log(1/\delta)})}{\sqrt n}.\]
+Si de plus $P_0=(1-\varepsilon)P_{\theta_0}+\varepsilon Q$, avec $Q$ quelconque, alors avec la même probabilité
+\[\MMD(P_{\hat\theta},P_{\theta_0})\le D_{n,\varepsilon,\delta}:=4\varepsilon+\frac{2(1+\sqrt{2\log(1/\delta)})}{\sqrt n}.\]
+\end{theoreme}
+\begin{proof}
+Pour tout $\theta$, $\MMD(P_{\hat\theta},P_0)\le\MMD(P_{\hat\theta},P_n)+\MMD(P_n,P_0)\le\MMD(P_\theta,P_n)+\MMD(P_n,P_0)\le\MMD(P_\theta,P_0)+2\MMD(P_n,P_0)$, et on conclut par la proposition \ref{prop:conc}. Dans le cas contaminé, $\mu_{P_0}-\mu_{P_{\theta_0}}=\varepsilon(\mu_Q-\mu_{P_{\theta_0}})$, donc $\MMD(P_0,P_{\theta_0})\le2\varepsilon$. Il apparaît deux fois : dans l'infimum, puis dans l'inégalité triangulaire qui remplace $P_0$ par $P_{\theta_0}$.
+\end{proof}
+
+La borne ne dépend pas de $Q$ : les données aberrantes peuvent être arbitrairement loin. C'est impossible pour la moyenne empirique, dont le biais $\varepsilon\,\norm{\E_Q[X]-\theta_0}$ n'est pas borné.
+
+\begin{corollaire}[Moyenne gaussienne]\label{cor:gauss}
+Soit $P_\theta=\mathcal N(\theta,I_d)$ et $\sigma^2=d$. Si $D_{n,\varepsilon,\delta}\le e^{-1/2}$, alors avec probabilité au moins $1-\delta$,
+\[\norm{\hat\theta-\theta_0}\le\sqrt{2e\log2}\;\sqrt{d+2}\;D_{n,\varepsilon,\delta}.\]
+\end{corollaire}
+\begin{proof}
+Si $X\sim P_\theta$ et $Y\sim P_{\theta'}$ sont indépendantes, $X-Y\sim\mathcal N(\theta-\theta',2I_d)$ et un calcul gaussien donne
+\[\MMD^2(P_\theta,P_{\theta'})=2c\Big(1-e^{-\norm{\theta-\theta'}^2/(2(\sigma^2+2))}\Big),\qquad c=\Big(1+\frac2{\sigma^2}\Big)^{-d/2}.\]
+Pour $\sigma^2=d$, $c\ge e^{-1}$. Notons $D=\MMD(P_{\hat\theta},P_{\theta_0})\le D_{n,\varepsilon,\delta}$ et $u=D^2/(2c)\le eD^2/2\le\frac12$. Par convexité, $-\log(1-u)\le2\log2\cdot u$ sur $[0,\frac12]$. Donc $\norm{\hat\theta-\theta_0}^2=-2(d+2)\log(1-u)\le2(d+2)\cdot2\log2\cdot\frac{eD^2}2$.
+\end{proof}
+
+L'erreur est donc d'ordre $\sqrt d\,(\varepsilon+n^{-1/2})$. La partie en $\sqrt{d/n}$ est la bonne. En revanche, l'ordre optimal en $\varepsilon$ ne dépend pas de $d$ \cite{chen} : cette borne perd un facteur $\sqrt d$ sur la contamination.
+
+\begin{proposition}[Calcul de l'estimateur]\label{prop:point}
+Dans ce modèle, $\hat\theta$ maximise $s(\theta)=\sum_ie^{-\norm{X_i-\theta}^2/2h^2}$, avec $h^2=\sigma^2+1$. L'itération
+\[\theta\leftarrow\frac{\sum_iw_iX_i}{\sum_iw_i},\qquad w_i=e^{-\norm{X_i-\theta}^2/2h^2},\]
+fait croître $s$ à chaque étape, et ses points fixes sont les points critiques de $s$.
+\end{proposition}
+\begin{proof}
+On a $\mu_{P_\theta}(x)=c'e^{-\norm{x-\theta}^2/2h^2}$ et $\norm{\mu_{P_\theta}}$ ne dépend pas de $\theta$, donc $\MMD^2(P_\theta,P_n)=\text{cste}-\frac{2c'}ns(\theta)$. L'annulation de $\nabla s$ donne l'équation de point fixe. Soit $\theta'$ l'itéré suivant. Par convexité de $u\mapsto e^{-u/2h^2}$, $s(\theta')-s(\theta)\ge\frac1{2h^2}\sum_iw_i\big(\norm{X_i-\theta}^2-\norm{X_i-\theta'}^2\big)\ge0$, car $\theta'$ minimise $\sum_iw_i\norm{X_i-\cdot}^2$.
+\end{proof}
+
+L'estimateur est donc une moyenne pondérée où une donnée lointaine a un poids presque nul. Mais $s$ n'est pas concave : l'algorithme part de plusieurs points et garde le meilleur, sans garantie d'atteindre le maximum global.
+
+\section{Passer à l'échelle}
+Calculer $K$ coûte $O(N^2)$. La proposition \ref{prop:fourier} suggère de remplacer l'espérance par une moyenne sur $M$ fréquences $\omega_1,\dots,\omega_M$ tirées selon $\mathcal N(0,\sigma^{-2}I)$, comme les random features de Rahimi et Recht \cite{rahimi} :
+\[\hat T_M^2=\frac1M\sum_{j=1}^M\Big|\frac1n\sum_{i=1}^ne^{i\omega_j^\top X_i}-\frac1m\sum_{i=1}^me^{i\omega_j^\top Y_i}\Big|^2 .\]
+
+\begin{proposition}\label{prop:rff}
+Conditionnellement aux données, $\E[\hat T_M^2]=T^2$ et $\P(|\hat T_M^2-T^2|\ge t)\le2e^{-Mt^2/8}$. Le test par permutations fondé sur $\hat T_M$ est de niveau exact pour tout $M\ge1$, et coûte $O(NM(d+B))$.
+\end{proposition}
+\begin{proof}
+L'espérance est la proposition \ref{prop:fourier} appliquée aux lois empiriques. Les $M$ termes sont i.i.d.\ et à valeurs dans $[0,4]$ : l'inégalité de Hoeffding donne la borne. Les fréquences sont indépendantes des étiquettes, donc la proposition \ref{prop:niveau} s'applique conditionnellement à elles. Enfin, chaque statistique permutée s'obtient en multipliant $w_\pi$ par la matrice $N\times2M$ des cosinus et sinus.
+\end{proof}
+
+L'approximation ne coûte donc rien sur le niveau, seulement de la puissance. Pour $M$ fixé, la perte ne disparaît pas quand $n$ augmente : Choi et Kim \cite{choi} montrent que la convergence de la puissance vers 1 exige $M\to\infty$.
+
+\section{Expériences}
+Tous les tests sont au niveau $\alpha=0{,}05$, avec $B=200$ permutations. Sauf mention contraire, chaque puissance est estimée sur 500 essais, avec une erreur-type d'au plus $0{,}022$.
+
+\paragraph{Niveau.} Le taux de fausses alertes est conforme à la proposition \ref{prop:niveau}, y compris pour une loi sans variance et avec seulement 10 fréquences aléatoires (table \ref{tab:niveau}). La valeur théorique est $10/201\approx0{,}0498$.
+\begin{table}[!htb]\centering\small
+\begin{tabular}{lccc}\toprule
+Loi commune & MMD médiane & MMD combiné & RFF, $M=10$\\\midrule
+Gaussienne & 0{,}047 & 0{,}047 & 0{,}048\\
+Student (1,5 ddl) & 0{,}052 & 0{,}051 & 0{,}048\\
+Chiffres manuscrits & 0{,}050 & 0{,}050 & 0{,}050\\
+\bottomrule\end{tabular}
+\caption{Taux de rejet sous $H_0$, $n=m=30$, sur 20\,000 essais (erreur-type 0,0015).}\label{tab:niveau}
+\end{table}
+
+\paragraph{Puissance.} On compare à deux tests classiques : celui de Hotelling, qui compare les moyennes, et celui de Kolmogorov-Smirnov appliqué à chaque coordonnée, avec correction de Bonferroni (figure \ref{fig:puissance}).
+\begin{itemize}
+\item \emph{Moyenne décalée} (gaussiennes, $d=5$). C'est le cas idéal pour Hotelling. La MMD fait presque aussi bien : 0,85 contre 0,89 pour $n=200$.
+\item \emph{Échelle plus grande} ($Y$ multipliée par 1,25). Hotelling ne voit rien, puisque les moyennes sont égales. Pour $n=100$, le test combiné atteint 0,85, contre 0,61 avec la médiane.
+\item \emph{Dépendance cachée} ($d=2$). $X\sim\mathcal N(0,I_2)$, et $Y$ a exactement les mêmes marginales et la même covariance, mais $Y_2=\pm(0{,}8\,Y_1+0{,}6\,G)$ avec un signe aléatoire. Les deux tests classiques sont aveugles par construction. Avec la médiane, la MMD l'est presque aussi (0,14 pour $n=400$). Le test combiné atteint 0,89.
+\end{itemize}
+\begin{figure}[!htb]\centering
+\includegraphics[width=.9\linewidth]{figures/fig3_puissance.png}
+\caption{Puissance selon $n$. Pointillés : niveau 0,05.}\label{fig:puissance}
+\end{figure}
+
+\paragraph{Rôle de la largeur.} On compare la loi uniforme sur $[0,1]$ à la densité $1+\frac12\sin(2\pi fx)$, avec $n=300$ (figure \ref{fig:largeur}). La meilleure largeur diminue quand $f$ augmente, comme le prévoit la proposition \ref{prop:fourier}. Pour $f=6$, la médiane tombe à 0,08, à peine plus que le hasard. Le test combiné atteint 0,48, contre 0,71 pour la meilleure largeur fixée, qu'on ne connaît pas en pratique. Cet écart est le prix de l'adaptation.
+\begin{figure}[!htb]\centering
+\includegraphics[width=.9\linewidth]{figures/fig4_largeur.png}
+\caption{Puissance selon la largeur du noyau, pour trois fréquences.}\label{fig:largeur}
+\end{figure}
+
+\paragraph{Robustesse.} On estime la moyenne d'une gaussienne en dimension 10 avec $n=500$, dont une proportion $\varepsilon$ de données est déplacée (figure \ref{fig:robuste}, 200 essais). Sans aberration, le minimum de MMD perd très peu face à la moyenne : 0,141 contre 0,139. Avec 20\,\% d'aberrations à distance 10, son erreur est de 0,16, contre 1,0 pour la médiane par coordonnée et 2,0 pour la moyenne. Le cas difficile est intermédiaire : à distance 4, les aberrations se confondent en partie avec les données et l'erreur monte à 0,55. Le corollaire \ref{cor:gauss} ne couvre que $\varepsilon<e^{-1/2}/4\approx0{,}15$. L'estimateur résiste ici bien au-delà, mais pour un type d'aberration particulier.
+\begin{figure}[!htb]\centering
+\includegraphics[width=.78\linewidth]{figures/fig5_robustesse.png}
+\caption{Erreur moyenne $\norm{\hat\theta-\theta_0}$, avec des aberrations toutes du même côté.}\label{fig:robuste}
+\end{figure}
+
+\paragraph{Coût.} Pour la dépendance cachée avec $n=400$ et $\sigma=0{,}5$, 50 fréquences donnent une puissance de 0,94, contre 0,98 pour la MMD exacte (figure \ref{fig:rff}). Pour $n=4000$ et $M=100$, le test est environ 24 fois plus rapide, et il traite $n=32\,000$ en 0{,}5 seconde sur un seul c\oe ur.
+\begin{figure}[!htb]\centering
+\includegraphics[width=.78\linewidth]{figures/fig6_random_features.png}
+\caption{Test par random features : puissance et temps de calcul.}\label{fig:rff}
+\end{figure}
+
+\paragraph{Données réelles.} On cherche une dérive dans des images $8\times8$ de chiffres manuscrits, issues de scikit-learn (figure \ref{fig:chiffres}). Le bilan est partagé. Quand un chiffre disparaît, aucun pixel ne change beaucoup pris isolément, et la MMD fait mieux : 0,61 contre 0,13 pour $n=400$. Quand le contraste baisse, Kolmogorov-Smirnov gagne. Et quand on bruite les pixels, il détecte la dérive dès $n=25$, alors que la MMD ne voit presque rien. La raison est simple : certains pixels sont toujours nuls dans les images d'origine, et le moindre bruit y est évident pris séparément. Dans la distance entre images, il est noyé dans la variabilité des chiffres.
+\begin{figure}[!htb]\centering
+\includegraphics[width=.9\linewidth]{figures/fig7_chiffres.png}
+\caption{Détection d'une dérive dans des images de chiffres manuscrits.}\label{fig:chiffres}
+\end{figure}
+
+\section{Bilan et suite}
+La MMD détecte des différences invisibles pour les tests classiques, à condition de ne pas se fier à une seule largeur de noyau. Elle n'est pas toujours le meilleur choix : le dernier exemple montre qu'une distance euclidienne entre images peut masquer un changement grossier. Une pratique raisonnable est de combiner les deux approches.
+
+Trois points restent ouverts dans ce travail. Le théorème \ref{th:puissance} porte sur une largeur fixée et sur toutes les permutations, alors que le test utilisé combine huit largeurs et 200 permutations. Le corollaire \ref{cor:gauss} perd un facteur $\sqrt d$ en $\varepsilon$. Enfin, le test combiné par random features, qui réunirait les sections 2 et 4, n'est pas étudié : la question est de répartir un budget de $M$ fréquences entre les largeurs. C'est la suite la plus naturelle, et elle rejoint celle de mon projet sur la \href{https://github.com/Zyademz/krr-random-features}{régression ridge à noyau}.
+
+\begin{thebibliography}{9}\small\setlength{\itemsep}{1pt}
+\bibitem{gretton} A. Gretton, K. Borgwardt, M. Rasch, B. Schölkopf, A. Smola. \emph{A Kernel Two-Sample Test}. JMLR 13, 2012.
+\bibitem{kim} I. Kim, S. Balakrishnan, L. Wasserman. \emph{Minimax optimality of permutation tests}. Annals of Statistics 50(1), 2022. \href{https://arxiv.org/abs/2003.13208}{arXiv:2003.13208}.
+\bibitem{schrab} A. Schrab, I. Kim, M. Albert, B. Laurent, B. Guedj, A. Gretton. \emph{MMD Aggregated Two-Sample Test}. JMLR 24(194), 2023. \href{https://arxiv.org/abs/2110.15073}{arXiv:2110.15073}.
+\bibitem{cherief} B.-E. Chérief-Abdellatif, P. Alquier. \emph{Finite sample properties of parametric MMD estimation: robustness to misspecification and dependence}. Bernoulli 28(1), 2022. \href{https://arxiv.org/abs/1912.05737}{arXiv:1912.05737}.
+\bibitem{chen} M. Chen, C. Gao, Z. Ren. \emph{Robust covariance and scatter matrix estimation under Huber's contamination model}. Annals of Statistics 46(5), 2018. \href{https://arxiv.org/abs/1506.00691}{arXiv:1506.00691}.
+\bibitem{rahimi} A. Rahimi, B. Recht. \emph{Random Features for Large-Scale Kernel Machines}. NIPS, 2007.
+\bibitem{choi} I. Choi, I. Kim. \emph{Computational-Statistical Trade-off in Kernel Two-Sample Testing with Random Fourier Features}. 2024. \href{https://arxiv.org/abs/2407.08976}{arXiv:2407.08976}.
+\end{thebibliography}
+\end{document}
